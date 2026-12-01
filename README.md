@@ -50,6 +50,7 @@ are being introduced because of Tesla's new authentication model.**
 | `localUpdateInterval` | *Optional* How often (in milliseconds) to poll local endpoints (Powerwall and TWCManager)<br>Default 10000 milliseconds (10 seconds)
 | `cloudUpdateInterval` | *Optional* How often (in milliseconds) to poll Tesla API<br>Default 300000 milliseconds (five minutes)
 | `home`                | *Optional* Coordinates (`[lat, lon]`) of your home; used to indicate when car is at home and to get sunrise/sunset times
+| `homeRadius`          | *Optional* Distance in meters from `home` within which the car is considered to be at home<br>Default 150
 | `debug`               | *Optional* Enables additional debug output to the browser tools Console and to stderr on the MM, useful for troubleshooting
 | `powerlineClip`       | *Optional* Controls clipping behavior on PowerLine graph; see below for values
 | `teslamate`           | *Optional* See below

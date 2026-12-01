@@ -64,6 +64,7 @@ Module.register("MMM-Powerwall", {
 		teslaAPIUsername: null,
 		teslaAPIPassword: null,
 		home: null,
+		homeRadius: 150,
 		powerlineClip: null,
 		debug: false
 	},
@@ -1181,7 +1182,8 @@ Module.register("MMM-Powerwall", {
 				vars["LOCATION"] = this.translate("at_geofence", { GEOFENCE: statusFor.geofence });
 			}
 			else if (statusFor.namedLocation && statusFor.locationText &&
-				this.isSameLocation(statusFor.namedLocation, statusFor.drive.location)) {
+				this.isSameLocation(statusFor.namedLocation, statusFor.drive.location,
+					statusFor.namedRadius)) {
 				vars["LOCATION"] = this.translate("elsewhere", { TOWN: statusFor.locationText });
 			}
 			else {
@@ -1197,6 +1199,7 @@ Module.register("MMM-Powerwall", {
 							vars["LOCATION"] = this.translate("elsewhere", { TOWN: revGeo.address.Match_addr });
 							statusFor.locationText = revGeo.address.Match_addr;
 							statusFor.namedLocation = statusFor.drive.location;
+							statusFor.namedRadius = this.nameRadiusMeters(revGeo.address.Type);
 						}
 					}
 				}
@@ -1367,16 +1370,58 @@ Module.register("MMM-Powerwall", {
 		return true;
 	},
 
-	isHome: function (location) {
-		return this.isSameLocation(this.config.home, location);
+	// Great-circle distance in meters between two [lat, lon] pairs, or null
+	// if either is missing or not numeric.
+	distanceMeters: function (l1, l2) {
+		if (!Array.isArray(l1) || !Array.isArray(l2)) {
+			return null;
+		}
+		let [lat1, lon1, lat2, lon2] = [l1[0], l1[1], l2[0], l2[1]].map(Number);
+		if (![lat1, lon1, lat2, lon2].every(Number.isFinite)) {
+			return null;
+		}
+		const toRad = Math.PI / 180;
+		const dLat = (lat2 - lat1) * toRad;
+		const dLon = (lon2 - lon1) * toRad;
+		const a = Math.sin(dLat / 2) ** 2 +
+			Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) ** 2;
+		return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)));
 	},
 
-	isSameLocation: function (l1, l2) {
-		if (Array.isArray(l1) && Array.isArray(l2)) {
-			return Math.abs(l1[0] - l2[0]) < 0.03 &&
-				Math.abs(l1[1] - l2[1]) < 0.03;
+	isHome: function (location) {
+		let distance = this.distanceMeters(this.config.home, location);
+		return distance !== null && distance < this.config.homeRadius;
+	},
+
+	// True if the two points are within radiusMeters of each other, *and*
+	// both are on the same side of the home boundary: a point inside the home
+	// radius is by definition not the same location as one outside it.
+	isSameLocation: function (l1, l2, radiusMeters) {
+		let distance = this.distanceMeters(l1, l2);
+		if (distance === null || distance >= radiusMeters) {
+			return false;
 		}
-		return null;
+		return this.isHome(l1) === this.isHome(l2);
+	},
+
+	// How far from a reverse-geocoded point its name can be assumed to still
+	// apply, based on the ArcGIS feature type of the match.  The response has
+	// no boundary, only a type, so these are deliberately conservative.
+	nameRadiusMeters: function (featureType) {
+		switch (featureType) {
+			case "Neighborhood":
+			case "District":
+				return 750;
+			case "City":
+			case "Town":
+			case "Village":
+			case "Locality":
+				return 3000;
+			case "County":
+				return 15000;
+			default:
+				return 1000;
+		}
 	},
 
 	formatAsK: function (number, unit) {
