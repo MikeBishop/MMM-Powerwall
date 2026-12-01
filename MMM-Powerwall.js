@@ -14,6 +14,8 @@ const CAR = { key: "car", color: "#B91413" };
 const getDateKey = (ts) => ts.split('T')[0];
 
 const MI_KM_FACTOR = 1.609344;
+// A cached place name is never reused over a smaller distance than this.
+const MIN_NAME_RADIUS_METERS = 300;
 
 const REQUIRED_CALLS = {
 	CarCharging: ["local", "vehicle"],
@@ -64,6 +66,7 @@ Module.register("MMM-Powerwall", {
 		teslaAPIUsername: null,
 		teslaAPIPassword: null,
 		home: null,
+		homeRadius: 150,
 		powerlineClip: null,
 		debug: false
 	},
@@ -1181,7 +1184,8 @@ Module.register("MMM-Powerwall", {
 				vars["LOCATION"] = this.translate("at_geofence", { GEOFENCE: statusFor.geofence });
 			}
 			else if (statusFor.namedLocation && statusFor.locationText &&
-				this.isSameLocation(statusFor.namedLocation, statusFor.drive.location)) {
+				this.isSameLocation(statusFor.namedLocation, statusFor.drive.location,
+					statusFor.namedRadius)) {
 				vars["LOCATION"] = this.translate("elsewhere", { TOWN: statusFor.locationText });
 			}
 			else {
@@ -1189,13 +1193,36 @@ Module.register("MMM-Powerwall", {
 					"https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode?" +
 					"f=json&preferredLabelValues=localCity&featureTypes=Locality&location=" +
 					statusFor.drive.location[1] + "%2C" + statusFor.drive.location[0];
+				// The containing name and the nearby places are independent
+				// lookups; run them concurrently.
+				let nearbyPlaces = this.fetchNearbyPlaces(statusFor.drive.location);
 				try {
 					let result = await fetch(url);
 					if (result.ok) {
 						let revGeo = await result.json();
 						if (revGeo.address.Match_addr) {
-							vars["LOCATION"] = this.translate("elsewhere", { TOWN: revGeo.address.Match_addr });
-							statusFor.locationText = revGeo.address.Match_addr;
+							let name = revGeo.address.Match_addr;
+							let radius = this.cacheRadiusMeters(
+								name, revGeo.address.Type,
+								statusFor.drive.location, await nearbyPlaces);
+
+							// ArcGIS names only a county between towns.  In the
+							// US, the Census knows the township, and its real
+							// boundary bounds how long the name can be reused.
+							if (revGeo.address.CountryCode === "USA" &&
+								this.isCoarseFeatureType(revGeo.address.Type)) {
+								let subdivision = await this.fetchCountySubdivision(
+									statusFor.drive.location, revGeo.address.Region);
+								if (subdivision) {
+									name = subdivision.name;
+									radius = Math.min(radius,
+										Math.max(MIN_NAME_RADIUS_METERS, subdivision.edgeMeters));
+								}
+							}
+
+							vars["LOCATION"] = this.translate("elsewhere", { TOWN: name });
+							statusFor.locationText = name;
+							statusFor.namedRadius = radius;
 							statusFor.namedLocation = statusFor.drive.location;
 						}
 					}
@@ -1367,16 +1394,200 @@ Module.register("MMM-Powerwall", {
 		return true;
 	},
 
-	isHome: function (location) {
-		return this.isSameLocation(this.config.home, location);
+	// Great-circle distance in meters between two [lat, lon] pairs, or null
+	// if either is missing or not numeric.
+	distanceMeters: function (l1, l2) {
+		if (!Array.isArray(l1) || !Array.isArray(l2)) {
+			return null;
+		}
+		let [lat1, lon1, lat2, lon2] = [l1[0], l1[1], l2[0], l2[1]].map(Number);
+		if (![lat1, lon1, lat2, lon2].every(Number.isFinite)) {
+			return null;
+		}
+		const toRad = Math.PI / 180;
+		const dLat = (lat2 - lat1) * toRad;
+		const dLon = (lon2 - lon1) * toRad;
+		const a = Math.sin(dLat / 2) ** 2 +
+			Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) ** 2;
+		return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)));
 	},
 
-	isSameLocation: function (l1, l2) {
-		if (Array.isArray(l1) && Array.isArray(l2)) {
-			return Math.abs(l1[0] - l2[0]) < 0.03 &&
-				Math.abs(l1[1] - l2[1]) < 0.03;
+	isHome: function (location) {
+		let distance = this.distanceMeters(this.config.home, location);
+		return distance !== null && distance < this.config.homeRadius;
+	},
+
+	// True if the two points are within radiusMeters of each other, *and*
+	// both are on the same side of the home boundary: a point inside the home
+	// radius is by definition not the same location as one outside it.
+	isSameLocation: function (l1, l2, radiusMeters) {
+		let distance = this.distanceMeters(l1, l2);
+		if (distance === null || !Number.isFinite(radiusMeters) || distance >= radiusMeters) {
+			return false;
 		}
-		return null;
+		return this.isHome(l1) === this.isHome(l2);
+	},
+
+	// Rough radius of a place of the given ArcGIS feature type.  The geocoder
+	// reports only a type and a center point, never a boundary, so these are
+	// assumptions.  For a coarse type (county and up) this is just an upper
+	// bound on how long its name may be reused.
+	placeRadiusMeters: function (featureType) {
+		switch (featureType) {
+			case "Neighborhood":
+			case "District":
+				return 500;
+			case "Hamlet":
+			case "Village":
+				return 1000;
+			case "Town":
+				return 1500;
+			case "City":
+			case "Locality":
+				return 2500;
+			case "County":
+			case "Subregion":
+				return 5000;
+			default:
+				return 1000;
+		}
+	},
+
+	// Types too coarse to count as a "more specific" place worth watching for.
+	isCoarseFeatureType: function (featureType) {
+		return ["County", "Subregion", "State or Province", "Region",
+			"Territory", "Country", "Island"].includes(featureType);
+	},
+
+	// Shortest distance in meters from `location` to any edge of a polygon
+	// given as ArcGIS-style rings of [lon, lat] vertices (holes included, as
+	// crossing into one also leaves the area).  Uses a local flat projection,
+	// which is accurate at the scale of a township.
+	distanceToRingsMeters: function (location, rings) {
+		const toRad = Math.PI / 180;
+		const R = 6371000;
+		const [lat0, lon0] = location.map(Number);
+		const kx = R * toRad * Math.cos(lat0 * toRad);
+		const ky = R * toRad;
+		let best = null;
+		for (let ring of rings) {
+			let pts = ring.map(p => [(p[0] - lon0) * kx, (p[1] - lat0) * ky]);
+			for (let i = 1; i < pts.length; i++) {
+				let [ax, ay] = pts[i - 1];
+				let [bx, by] = pts[i];
+				let dx = bx - ax;
+				let dy = by - ay;
+				let len2 = dx * dx + dy * dy;
+				// Projection of the origin onto the segment, clamped to it
+				let t = len2 === 0 ? 0 : Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2));
+				let d = Math.hypot(ax + t * dx, ay + t * dy);
+				if (best === null || d < best) {
+					best = d;
+				}
+			}
+		}
+		return best;
+	},
+
+	// US only: the Census county subdivision (township, borough, etc.)
+	// containing `location`, as { name, edgeMeters }, or null if none, on
+	// failure, or for statistical areas that are not real governments.
+	// `region` is the state name, appended the way ArcGIS names places.  The
+	// caller is responsible for only calling this within the US.
+	fetchCountySubdivision: async function (location, region) {
+		try {
+			let url = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/" +
+				"Places_CouSub_ConCity_SubMCD/MapServer/1/query?f=json" +
+				"&geometryType=esriGeometryPoint&inSR=4326&outSR=4326" +
+				"&spatialRel=esriSpatialRelIntersects" +
+				"&outFields=NAME,BASENAME,FUNCSTAT&returnGeometry=true" +
+				"&maxAllowableOffset=0.0003&geometryPrecision=5" +
+				"&geometry=" + location[1] + "%2C" + location[0];
+			let result = await fetch(url, { signal: AbortSignal.timeout(8000) });
+			if (!result.ok) {
+				return null;
+			}
+			let feature = ((await result.json()).features || [])[0];
+			// FUNCSTAT "A" is an active government; others are statistical or
+			// fictitious divisions that would not mean anything to a person.
+			if (!feature || feature.attributes.FUNCSTAT !== "A" || !feature.geometry ||
+				!feature.geometry.rings) {
+				return null;
+			}
+			let base = feature.attributes.BASENAME;
+			let kind = feature.attributes.NAME.slice(base.length).trim();
+			// Cities, towns and villages are known by their bare names; a
+			// township needs its label to be understood.
+			let label = ["city", "town", "village", "borough", "municipality"].includes(kind.toLowerCase()) ?
+				base : base + " " + kind.replace(/\b\w/g, c => c.toUpperCase());
+			let edge = this.distanceToRingsMeters(location, feature.geometry.rings);
+			if (edge === null) {
+				return null;
+			}
+			return { name: region ? label + ", " + region : label, edgeMeters: edge };
+		}
+		catch {
+			return null;
+		}
+	},
+
+	// Nearest named places to `location`, closest first, as ArcGIS candidates
+	// (each with an address, a Type attribute and a center point), or null on
+	// any failure.  Reverse geocoding answers only by containment, so this is
+	// the one way to learn what named places are close by.  Populated Place
+	// covers towns, villages, hamlets and neighborhoods (plus counties, which
+	// callers ignore).
+	fetchNearbyPlaces: async function (location) {
+		try {
+			let url = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/" +
+				"findAddressCandidates?f=json&category=Populated%20Place&maxLocations=10&outFields=Type&singleLine=" +
+				"&location=" + location[1] + "%2C" + location[0];
+			let result = await fetch(url);
+			if (!result.ok) {
+				return null;
+			}
+			return (await result.json()).candidates || [];
+		}
+		catch {
+			return null;
+		}
+	},
+
+	// How far from `location` the name just reverse-geocoded there (of
+	// `matchedType`) can be reused.  A coarse name such as a county must not
+	// linger while the car passes through a named town, so stop reusing the
+	// name before reaching the likely edge of the nearest other named place
+	// (from fetchNearbyPlaces).  The reply gives a place's center, so its edge
+	// is estimated by subtracting a typical radius for its type.  Never
+	// exceeds the matched type's own radius, and falls back to a conservative
+	// value when no nearby-places data is available.
+	cacheRadiusMeters: function (matchedName, matchedType, location, candidates) {
+		const MIN_RADIUS = MIN_NAME_RADIUS_METERS;
+		const cap = this.placeRadiusMeters(matchedType);
+		const fallback = this.isCoarseFeatureType(matchedType) ? 500 : cap;
+		let nearest = null;
+		for (let c of candidates || []) {
+			let type = c.attributes && c.attributes.Type;
+			// Civil townships come back typed as cities but are never what
+			// reverse geocoding names, and their centers say little about
+			// where a place name would start to apply.
+			if (!c.location || this.isCoarseFeatureType(type) || c.address === matchedName ||
+				/\bTownship of\b/i.test(c.address)) {
+				continue;
+			}
+			let distance = this.distanceMeters(location, [c.location.y, c.location.x]);
+			if (distance === null) {
+				continue;
+			}
+			let toEdge = distance - this.placeRadiusMeters(type);
+			if (nearest === null || toEdge < nearest) {
+				nearest = toEdge;
+			}
+		}
+		if (nearest === null) {
+			return fallback;
+		}
+		return Math.min(cap, Math.max(MIN_RADIUS, nearest));
 	},
 
 	formatAsK: function (number, unit) {
