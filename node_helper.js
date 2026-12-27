@@ -1,4 +1,4 @@
-/* Magic Mirror
+/* MagicMirror²
  * Node Helper: MMM-Powerwall
  *
  * By Mike Bishop
@@ -7,7 +7,6 @@
 
 const NodeHelper = require("node_helper");
 const fs = require("fs").promises;
-const fetch = (...args) => import('node-fetch').then(({ default: fetch }) => fetch(...args));
 const powerwall = require("./powerwall");
 const TeslaCompositor = require("./compositor");
 const path = require("path");
@@ -1031,7 +1030,8 @@ module.exports = NodeHelper.create({
 		try {
 			var result = await fetch(url);
 		}
-		catch {
+		catch (e) {
+			this.logFetchError(url, e);
 			success = false;
 		}
 
@@ -1055,7 +1055,7 @@ module.exports = NodeHelper.create({
 				}
 				catch (e) {
 					// The status is still useful without the VINs
-					this.log("TWCManager VIN fetch failed: " + e);
+					this.logFetchError(url, e);
 				}
 			}
 
@@ -1083,7 +1083,8 @@ module.exports = NodeHelper.create({
 		try {
 			var result = await fetch(url);
 		}
-		catch {
+		catch (e) {
+			this.logFetchError(url, e);
 			success = false;
 		}
 
@@ -1141,6 +1142,14 @@ module.exports = NodeHelper.create({
 			console.error("MMM-Powerwall: Failed to save Tesla API tokens; " +
 				"you may need to log in again after a restart. " + e);
 		}
+	},
+
+	// fetch() rejects with a bare "fetch failed" and puts the reason in cause;
+	// when every address of a host fails, that cause has a code but no message.
+	logFetchError: function (url, error) {
+		let cause = error.cause;
+		this.log(url + " failed: " + error +
+			(cause ? " (" + (cause.message || cause.code || cause) + ")" : ""));
 	},
 
 	doTeslaApiTokenUpdate: async function (username = null) {
@@ -1285,7 +1294,7 @@ module.exports = NodeHelper.create({
 			});
 		}
 		catch (e) {
-			this.log(e);
+			this.logFetchError(url, e);
 			return null;
 		}
 
@@ -1295,7 +1304,7 @@ module.exports = NodeHelper.create({
 				this.log(url + " returned " + JSON.stringify(json).substring(0, 150));
 			}
 			catch (e) {
-				this.log(e);
+				this.logFetchError(url, e);
 				return null;
 			}
 
@@ -1488,7 +1497,7 @@ module.exports = NodeHelper.create({
 			});
 		}
 		catch (e) {
-			this.log(e);
+			this.logFetchError(url, e);
 			return {};
 		}
 
@@ -1502,7 +1511,7 @@ module.exports = NodeHelper.create({
 			this.log(await result.text());
 		}
 		catch (e) {
-			this.log(e);
+			this.logFetchError(url, e);
 		}
 		return {};
 	},
