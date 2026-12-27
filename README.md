@@ -1,8 +1,8 @@
 # MMM-Powerwall
 
 This is a module for the
-[MagicMirror²](https://github.com/MichMich/MagicMirror/).  It displays data from
-your [Tesla Powerwall](https://www.tesla.com/powerwall) on your Magic Mirror,
+[MagicMirror²](https://github.com/MagicMirrorOrg/MagicMirror/).  It displays data from
+your [Tesla Powerwall](https://www.tesla.com/powerwall) on your MagicMirror²,
 optionally including car charging data pulled from your
 [TWCManager](https://github.com/ngardiner/TWCManager/) (v1.2.0 or later).
 
@@ -12,28 +12,42 @@ If using all the graphs, this works best in one of the full-width positions
 (`upper_third`, `middle_center`, `lower_third`); individual graphs can work
 nicely in other positions.
 
-## Using the module
+## Installation
 
-To use this module, clone this repo into ~/MagicMirror/modules, run `npm
-install` to get dependencies, and add the following configuration block to the
-modules array in the `config/config.js` file:
-```js
-var config = {
-    modules: [
-        {
-            module: 'MMM-Powerwall',
-            position: 'lower_third',
-            config: {
-                // See below for configurable options
-            }
-        }
-    ]
-}
+Clone this repo into your MagicMirror `modules` directory and install its
+dependencies:
+
+```bash
+cd ~/MagicMirror/modules
+git clone https://github.com/MikeBishop/MMM-Powerwall
+cd MMM-Powerwall
+npm ci --omit=dev
 ```
-You will need to restart the MagicMirror process to load the node_helper.
 
-**Do not forget to run `npm install` after updating the module; new dependencies
-are being introduced because of Tesla's new authentication model.**
+Then add the module to the `modules` array in `config/config.js`:
+
+```js
+{
+    module: 'MMM-Powerwall',
+    position: 'lower_third',
+    config: {
+        // See below for configurable options
+    }
+},
+```
+
+Restart MagicMirror² to load the node_helper.
+
+## Update
+
+```bash
+cd ~/MagicMirror/modules/MMM-Powerwall
+git pull
+npm ci --omit=dev
+```
+
+**Do not skip `npm ci` when updating**; dependencies change between versions.
+Restart MagicMirror² afterward. See the [changelog](CHANGELOG.md) for what's new.
 
 ## Configuration options
 
