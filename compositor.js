@@ -1,4 +1,4 @@
-/* Magic Mirror
+/* MagicMirror²
  * Module: MMM-Powerwall
  *
  * Builds Tesla compositor image URLs from the vehicle_config values the
