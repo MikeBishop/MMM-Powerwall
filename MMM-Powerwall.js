@@ -216,7 +216,7 @@ Module.register("MMM-Powerwall", {
 
 	getScripts: function () {
 		return [
-			this.file("node_modules/chart.js/dist/chart.js"),
+			this.file("node_modules/chart.js/dist/chart.umd.js"),
 			this.file("node_modules/chartjs-plugin-datalabels/dist/chartjs-plugin-datalabels.min.js"),
 			this.file("node_modules/chartjs-plugin-annotation/dist/chartjs-plugin-annotation.min.js"),
 			this.file("node_modules/luxon/build/global/luxon.min.js"),
@@ -965,7 +965,7 @@ Module.register("MMM-Powerwall", {
 			let lastMidnight = luxon.DateTime.local().setZone(this.timezone).startOf('day');
 			let newData = this.processPowerHistory();
 
-			if (powerLine.options.scales.xAxis.min == lastMidnight.toString()
+			if (powerLine.options.scales.x.min == lastMidnight.toString()
 				&& powerLine.data && powerLine.data.datasets.length == newData.datasets.length) {
 				powerLine.data.labels = newData.labels;
 				for (let i = 0; i < newData.datasets.length; i++) {
@@ -973,13 +973,13 @@ Module.register("MMM-Powerwall", {
 				}
 			}
 			else {
-				powerLine.options.scales.xAxis.min = lastMidnight.toString();
-				powerLine.options.scales.xAxis.max = luxon.DateTime.local().setZone(this.timezone).endOf('day').toString();
+				powerLine.options.scales.x.min = lastMidnight.toString();
+				powerLine.options.scales.x.max = luxon.DateTime.local().setZone(this.timezone).endOf('day').toString();
 				powerLine.data = newData;
 			}
 
-			powerLine.options.scales.yAxis.max = newData.clip;
-			powerLine.options.scales.yAxis.min = -1 * newData.clip;
+			powerLine.options.scales.y.max = newData.clip;
+			powerLine.options.scales.y.min = -1 * newData.clip;
 
 			let outages = Array.isArray(this.backup) ? [...this.backup] : [];
 			if (this.gridOutageStart) {
@@ -993,7 +993,7 @@ Module.register("MMM-Powerwall", {
 					outage => {
 						return {
 							type: 'box',
-							xScaleID: 'xAxis',
+							xScaleID: 'x',
 							xMin: outage.timestamp,
 							xMax: luxon.DateTime.fromISO(outage.timestamp).plus({ milliseconds: outage.duration }).toISO(),
 							backgroundColor: "rgba(255, 0, 0, 0.1)",
@@ -1012,12 +1012,12 @@ Module.register("MMM-Powerwall", {
 	zeroLineAnnotation: function () {
 		return {
 			type: 'line',
-			scaleID: 'yAxis',
+			scaleID: 'y',
 			value: 0,
 			borderColor: 'black',
 			borderWidth: 0.5,
 			label: {
-				enabled: false
+				display: false
 			}
 		};
 	},
@@ -1050,14 +1050,14 @@ Module.register("MMM-Powerwall", {
 			}
 			let base = {
 				type: 'line',
-				xScaleID: 'xAxis',
-				yScaleID: 'yAxis',
+				xScaleID: 'x',
+				yScaleID: 'y',
 				xMin: segment.start.toISO(),
 				xMax: segment.end.toISO(),
 				yMin: 0,
 				yMax: 0,
 				label: {
-					enabled: false
+					display: false
 				}
 			};
 			result.push(
@@ -2303,22 +2303,24 @@ Module.register("MMM-Powerwall", {
 					plugins: {
 						datalabels: false,
 						annotation: {
-							drawTime: 'afterDatasetsDraw',
+							common: {
+								drawTime: 'afterDatasetsDraw'
+							},
 							annotations: [{
 								type: 'line',
 								mode: 'vertical',
-								scaleID: 'xAxis',
+								scaleID: 'x',
 								value: 0,
 								borderColor: 'black',
 								borderWidth: 0.5,
 								label: {
-									enabled: false
+									display: false
 								}
 							}]
 						}
 					},
 					scales: {
-						xAxis: {
+						x: {
 							beginAtZero: true,
 							ticks: {
 								callback: function (value) {
@@ -2337,7 +2339,7 @@ Module.register("MMM-Powerwall", {
 								color: "white"
 							}
 						},
-						yAxis: {
+						y: {
 							ticks: {
 								color: "white"
 							}
@@ -2369,7 +2371,9 @@ Module.register("MMM-Powerwall", {
 					plugins: {
 						datalabels: false,
 						annotation: {
-							drawTime: 'afterDatasetsDraw',
+							common: {
+								drawTime: 'afterDatasetsDraw'
+							},
 							annotations: [
 								this.zeroLineAnnotation(),
 								...this.touAnnotations(
@@ -2378,8 +2382,7 @@ Module.register("MMM-Powerwall", {
 						}
 					},
 					scales: {
-						xAxis: {
-							id: "xAxis",
+						x: {
 							type: "time",
 							min: luxon.DateTime.local().setZone(this.timezone).startOf('day').toString(),
 							max: luxon.DateTime.local().setZone(this.timezone).endOf('day').toString(),
@@ -2388,8 +2391,7 @@ Module.register("MMM-Powerwall", {
 								autoSkipPadding: 10
 							}
 						},
-						yAxis: {
-							id: "yAxis",
+						y: {
 							type: "linear",
 							ticks: {
 								callback: function (value) {
