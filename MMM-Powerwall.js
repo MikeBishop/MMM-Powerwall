@@ -313,14 +313,12 @@ Module.register("MMM-Powerwall", {
 						vehicleID: vehicle.id,
 						updateInterval: timeout - 500
 					});
-					deferUntil = now + (timeout * .9);
 				}
 			}
 		}
 	},
 
 	showAccountAuth: function (account) {
-		let needRefresh = false;
 		if (this.accountsNeedAuth.indexOf(account) == -1) {
 			this.accountsNeedAuth.push(account);
 			this.updateDom();
@@ -385,6 +383,7 @@ Module.register("MMM-Powerwall", {
 				if (payload.ip == self.config.powerwallIP) {
 					this.clearAccountAuth(payload.ip);
 				}
+				break;
 			case "Aggregates":
 				if (payload.ip === this.config.powerwallIP && payload.aggregates) {
 					this.doTimeout("local", () => self.updateLocal(), self.config.localUpdateInterval)
@@ -668,7 +667,7 @@ Module.register("MMM-Powerwall", {
 					if (compositorUrl) {
 						let image = new Image();
 						image.src = compositorUrl;
-						image.onload = async function (ev) {
+						image.onload = async function () {
 							statusFor.img = image
 							if (statusFor === self.vehicleInFocus) {
 								await self.drawStatusForVehicle(statusFor, self.numCharging, false);
@@ -718,6 +717,7 @@ Module.register("MMM-Powerwall", {
 						this.updatePowerLine();
 					}
 				}
+				break;
 			case "Operation":
 				if (payload.ip === this.config.powerwallIP) {
 					let identifier = this.identifier + "-reserve";
@@ -732,6 +732,7 @@ Module.register("MMM-Powerwall", {
 						}
 					}
 				}
+				break;
 			default:
 				break;
 		}
@@ -1157,8 +1158,9 @@ Module.register("MMM-Powerwall", {
 		}
 
 		let animate = !hidden;
-		let number = 0;
-		let unit = "W";
+		let number;
+		let unit;
+		let statusText;
 		let consumptionVisible;
 		let consumptionId = this.identifier + "-CarConsumption";
 		let completionParaId = this.identifier + "-CarCompletion";
@@ -1299,9 +1301,6 @@ Module.register("MMM-Powerwall", {
 							statusText = this.translate("not_charging", vars);
 							break;
 					}
-
-					number = null;
-					unit = "";
 
 					consumptionVisible = false;
 					break;
@@ -2078,7 +2077,9 @@ Module.register("MMM-Powerwall", {
 					}
 				}
 			}
-			catch { }
+			catch (e) {
+				this.Log("Sunrise/sunset lookup failed; using default times: " + e);
+			}
 		}
 		this.sunrise = this.sunrise || riseset.sunrise || new Date().setHours(6, 0, 0, 0);
 		this.sunset = this.sunset || riseset.sunset || new Date().setHours(20, 30, 0, 0);
@@ -2139,7 +2140,7 @@ Module.register("MMM-Powerwall", {
 				}
 			}
 		});
-		for (i of [Chart.overrides.doughnut, Chart.overrides.pie]) {
+		for (const i of [Chart.overrides.doughnut, Chart.overrides.pie]) {
 			Chart.helpers.merge(i, {
 				responsive: true,
 				maintainAspectRatio: true,
@@ -2317,7 +2318,7 @@ Module.register("MMM-Powerwall", {
 						xAxis: {
 							beginAtZero: true,
 							ticks: {
-								callback: function (value, index, values) {
+								callback: function (value) {
 									if (value % 1000 == 0) {
 										return Math.abs(value) / 1000;
 									}
@@ -2388,7 +2389,7 @@ Module.register("MMM-Powerwall", {
 							id: "yAxis",
 							type: "linear",
 							ticks: {
-								callback: function (value, index, values) {
+								callback: function (value) {
 									let clip = this._userMax;
 									value = Math.abs(value);
 									if (value % 1000 == 0 || value == clip) {
@@ -2457,7 +2458,7 @@ Module.register("MMM-Powerwall", {
 						case "grid":
 							return filter(sample[entry.key + "_power"]);
 						case "car":
-						case "house":
+						case "house": {
 							// Positive
 							let housePlusCar =
 								sample.solar_power +
@@ -2473,6 +2474,7 @@ Module.register("MMM-Powerwall", {
 							else {
 								return filter(entry.key == "car" ? sample.car_power : -1 * (housePlusCar + sample.car_power));
 							}
+						}
 						default:
 							return 0;
 					}
