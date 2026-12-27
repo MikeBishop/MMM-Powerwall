@@ -313,6 +313,9 @@ Module.register("MMM-Powerwall", {
 						vehicleID: vehicle.id,
 						updateInterval: timeout - 500
 					});
+					// Don't cut short a longer deferral that lets the car sleep
+					vehicle.deferUntil = Math.max(vehicle.deferUntil || 0,
+						now + (timeout * .9));
 				}
 			}
 		}
