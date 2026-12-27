@@ -2,7 +2,22 @@
   "name": "mmm-powerwall",
   "version": "1.0.0",
   "description": "MagicMirror module for Tesla Powerwall",
+  "type": "commonjs",
   "main": "MMM-Powerwall.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MikeBishop/MMM-Powerwall.git"
+  },
+  "keywords": [
+    "MagicMirror",
+    "tesla",
+    "powerwall",
+    "solar",
+    "energy",
+    "battery",
+    "electric-vehicle",
+    "teslamate"
+  ],
   "author": "Mike Bishop",
   "license": "MIT",
   "dependencies": {
