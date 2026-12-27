@@ -34,7 +34,7 @@ export default [
 		}
 	},
 	{
-		files: ["node_helper.js", "powerwall.js"],
+		files: ["node_helper.js", "powerwall.js", "test/**/*.js"],
 		languageOptions: {
 			sourceType: "commonjs",
 			globals: globals.node

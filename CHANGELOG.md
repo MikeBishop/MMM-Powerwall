@@ -11,6 +11,12 @@ Notable changes to this module are listed here. The format is based on
   distance; `homeRadius` is in meters.
 - Size named places by what is nearby, using Census township bounds where
   available.
+- Talk to the Powerwall using Node's built-in `https` module instead of `axios`.
+
+### Fixed
+
+- Avoid an unhandled promise rejection when one Powerwall request fails while an
+  earlier one is still pending.
 
 ## 2026-11
 

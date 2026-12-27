@@ -1,4 +1,3 @@
-var axios = require('axios');
 const Https = require("node:https");
 const unauthenticated_agent = new Https.Agent({
     rejectUnauthorized: false,
@@ -7,25 +6,60 @@ const unauthenticated_agent = new Https.Agent({
 var toughcookie = require('tough-cookie');
 var events = require('events');
 
+const REQUEST_TIMEOUT = 5000;
+
+// Resolves with { status, headers, data }. Rejects on timeouts, connection
+// failures and non-2xx statuses; the last of these set e.response.
+function request(method, url, headers, body) {
+    return new Promise((resolve, reject) => {
+        const req = Https.request(url, { method, headers, agent: unauthenticated_agent });
+        // Covers the whole exchange, from connecting to the end of the body
+        const timer = setTimeout(() => {
+            reject(new Error("timeout of " + REQUEST_TIMEOUT + "ms exceeded"));
+            req.destroy();
+        }, REQUEST_TIMEOUT);
+        const fail = e => {
+            clearTimeout(timer);
+            reject(e);
+        };
+
+        req.on("error", fail);
+        req.on("response", res => {
+            const chunks = [];
+            res.on("error", fail);
+            res.on("data", chunk => chunks.push(chunk));
+            res.on("end", () => {
+                clearTimeout(timer);
+                let data = Buffer.concat(chunks).toString();
+                try {
+                    data = JSON.parse(data);
+                }
+                catch {
+                    // Not JSON; leave it as text
+                }
+
+                const response = { status: res.statusCode, headers: res.headers, data };
+                if (res.statusCode >= 200 && res.statusCode < 300) {
+                    resolve(response);
+                }
+                else {
+                    const e = new Error("Request failed with status code " + res.statusCode);
+                    e.response = response;
+                    reject(e);
+                }
+            });
+        });
+        req.end(body);
+    });
+}
+
 module.exports = {
     Powerwall: class extends events.EventEmitter {
         constructor(host) {
             super();
             this.urlBase = "https://" + host;
             this.jar = new toughcookie.CookieJar();
-            this.http = axios.create({
-                httpsAgent: unauthenticated_agent,
-                timeout: 5000,
-            });
             this.authenticated = false;
-            this.http.interceptors.request.use(config => {
-                this.jar.getCookies(config.url, {}, (err, cookies) => {
-                    if (err)
-                        return;
-                    config.headers.cookie = cookies.join('; ');
-                });
-                return config;
-            });
             this.lastUpdate = 0;
             this.history = {};
             this.password = null;
@@ -33,6 +67,14 @@ module.exports = {
             this.loginTask = null;
             this.delayTask = Promise.resolve();
             this.updateTask = null;
+        }
+
+        request(method, url, headers = {}, body) {
+            this.jar.getCookies(url, {}, (err, cookies) => {
+                if (!err && cookies.length)
+                    headers.cookie = cookies.join('; ');
+            });
+            return request(method, url, headers, body);
         }
 
         login(password) {
@@ -52,21 +94,18 @@ module.exports = {
         }
 
         async loginInner(password) {
+            const url = this.urlBase + '/api/login/Basic';
             let res;
             await this.delayTask;
             try {
                 this.emit("debug", "Beginning login attempt");
-                res = await this.http.post(this.urlBase + '/api/login/Basic',
-                    {
+                res = await this.request("POST", url,
+                    { 'Content-Type': 'application/json' },
+                    JSON.stringify({
                         username: "customer",
                         password: password,
                         "force_sm_off": false
-                    },
-                    {
-                        headers: {
-                            'Content-Type': 'application/json'
-                        }
-                    }
+                    })
                 );
             }
             catch (e) {
@@ -82,7 +121,7 @@ module.exports = {
                 let foundCookie = false;
                 if (res.headers['set-cookie'] instanceof Array) {
                     res.headers['set-cookie'].forEach(c => {
-                        this.jar.setCookie(toughcookie.Cookie.parse(c), res.config.url, () => { });
+                        this.jar.setCookie(toughcookie.Cookie.parse(c), url, () => { });
                         foundCookie = true;
                     });
                 }
@@ -145,13 +184,10 @@ module.exports = {
 
             let requests = {};
             for (const [name, url] of requestTypes) {
-                try {
-                    this.emit("debug", "Requesting " + name);
-                    requests[name] = this.http.get(url);
-                }
-                catch {
-                    return this.emit("error", "requests failed to initialize");
-                }
+                this.emit("debug", "Requesting " + name);
+                requests[name] = this.request("GET", url);
+                // Failures are handled below, but one may arrive before its turn
+                requests[name].catch(() => { });
             }
 
             let needAuth = false;
