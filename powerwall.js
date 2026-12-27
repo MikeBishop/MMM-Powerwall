@@ -191,6 +191,7 @@ module.exports = {
             }
 
             let needAuth = false;
+            let complete = true;
             for (const [name, , mapping] of requestTypes) {
                 try {
                     let result = await requests[name];
@@ -199,6 +200,7 @@ module.exports = {
                     this.history[name] = data;
                 }
                 catch (e) {
+                    complete = false;
                     if (e.response && [401, 403].includes(e.response.status) && this.password) {
                         needAuth = true;
                         this.authenticated = false;
@@ -207,6 +209,12 @@ module.exports = {
                         this.emit("error", name + " failed: " + e.toString());
                     }
                 }
+            }
+
+            if (complete) {
+                // The cached path emits all four values, so after a partial
+                // failure the next update requests everything again.
+                this.lastUpdate = now;
             }
 
             if (needAuth) {
