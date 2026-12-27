@@ -1025,18 +1025,20 @@ module.exports = NodeHelper.create({
 				url = "http://" + twcManagerIP + ":" + twcManagerPort + "/api/getSlaveTWCs";
 
 				try {
-					result = await fetch(url);
-				}
-				catch { }
-
-				if (result.ok) {
-					let slaves = await result.json();
-					for (let slaveID in slaves) {
-						let slave = slaves[slaveID];
-						if (slave.currentVIN) {
-							vins.push(slave.currentVIN);
+					let vinResult = await fetch(url);
+					if (vinResult.ok) {
+						let slaves = await vinResult.json();
+						for (let slaveID in slaves) {
+							let slave = slaves[slaveID];
+							if (slave.currentVIN) {
+								vins.push(slave.currentVIN);
+							}
 						}
 					}
+				}
+				catch (e) {
+					// The status is still useful without the VINs
+					this.log("TWCManager VIN fetch failed: " + e);
 				}
 			}
 
