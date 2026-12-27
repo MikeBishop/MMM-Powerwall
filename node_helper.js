@@ -11,7 +11,7 @@ const powerwall = require("./powerwall");
 const TeslaCompositor = require("./compositor");
 const path = require("path");
 const nunjucks = require("./../../node_modules/nunjucks");
-const { check, validationResult, matchedData } = require('express-validator');
+const { check, validationResult } = require('express-validator');
 const bodyParser = require('./../../node_modules/body-parser');
 const mqtt = require("async-mqtt");
 const http2 = require("http2");
@@ -173,7 +173,7 @@ module.exports = NodeHelper.create({
 						expires_in: 3888000,
 						created_at: Date.now() / 1000
 					};
-					url = this.apiBase(username) + "/api/1/products";
+					let url = this.apiBase(username) + "/api/1/products";
 
 					this.log("Checking token validity");
 					let response = await this.doTeslaApi(url, username);
@@ -231,12 +231,17 @@ module.exports = NodeHelper.create({
 								await fs.readFile(this.localPwFile)
 							);
 						}
-						catch { }
+						catch {
+							// No saved passwords yet. Parse errors can quote the
+							// file's contents, so don't log them.
+						}
 						fileContents[req.body["ip"]] = req.body["password"];
 						try {
 							await fs.writeFile(this.localPwFile, JSON.stringify(fileContents));
 						}
-						catch { }
+						catch (e) {
+							this.log("Failed to save local Powerwall password: " + e);
+						}
 					});
 				await thisPowerwall.login(req.body["password"]);
 			}
@@ -294,7 +299,9 @@ module.exports = NodeHelper.create({
 				)
 			));
 		}
-		catch { }
+		catch {
+			// No translation for this language; keep what's already loaded
+		}
 	},
 
 	configureAccounts: async function () {
@@ -304,7 +311,9 @@ module.exports = NodeHelper.create({
 				await fs.readFile(this.tokenFile)
 			);
 		}
-		catch (e) {
+		catch {
+			// No saved tokens yet; reported below. Parse errors can quote
+			// the file's contents, so don't log them.
 		}
 
 		if (Object.keys(fileContents).length >= 1) {
@@ -322,7 +331,6 @@ module.exports = NodeHelper.create({
 		let self = this;
 		this.thisConfigs.forEach(async config => {
 			let username = config.teslaAPIUsername;
-			let password = config.teslaAPIPassword;
 
 			if (!this.teslaApiAccounts[username]) {
 				this.teslaApiAccounts[username] = null;
@@ -419,7 +427,7 @@ module.exports = NodeHelper.create({
 				await fs.readFile(this.localPwFile)
 			);
 		}
-		catch (e) {
+		catch {
 			fileContents = {};
 		}
 
@@ -499,7 +507,9 @@ module.exports = NodeHelper.create({
 			try {
 				await fs.writeFile(this.localPwFile, JSON.stringify(fileContents));
 			}
-			catch (e) { }
+			catch (e) {
+				this.log("Failed to save local Powerwall passwords: " + e);
+			}
 		}
 	},
 
@@ -1025,18 +1035,20 @@ module.exports = NodeHelper.create({
 				url = "http://" + twcManagerIP + ":" + twcManagerPort + "/api/getSlaveTWCs";
 
 				try {
-					result = await fetch(url);
-				}
-				catch { }
-
-				if (result.ok) {
-					let slaves = await result.json();
-					for (let slaveID in slaves) {
-						let slave = slaves[slaveID];
-						if (slave.currentVIN) {
-							vins.push(slave.currentVIN);
+					let vinResult = await fetch(url);
+					if (vinResult.ok) {
+						let slaves = await vinResult.json();
+						for (let slaveID in slaves) {
+							let slave = slaves[slaveID];
+							if (slave.currentVIN) {
+								vins.push(slave.currentVIN);
+							}
 						}
 					}
+				}
+				catch (e) {
+					// The status is still useful without the VINs
+					this.logFetchError(url, e);
 				}
 			}
 
@@ -1080,7 +1092,7 @@ module.exports = NodeHelper.create({
 	},
 
 	inferSiteID: async function (username) {
-		url = this.apiBase(username) + "/api/1/products";
+		let url = this.apiBase(username) + "/api/1/products";
 
 		this.log("Fetching products list");
 		let response = await this.doTeslaApi(url, username);
@@ -1140,7 +1152,9 @@ module.exports = NodeHelper.create({
 					await fs.writeFile(this.tokenFile, JSON.stringify(this.teslaApiAccounts));
 					continue;
 				}
-				catch (e) { }
+				catch (e) {
+					this.log("Failed to refresh or save tokens for " + username + ": " + e);
+				}
 
 				// Refresh failed here
 				if ((Date.now() / 1000) > (tokens.created_at + tokens.expires_in)) {
@@ -1170,7 +1184,7 @@ module.exports = NodeHelper.create({
 		}
 		else {
 			if (!this.clientID) {
-				throw "Missing Fleet API Client ID! Set in config as \'clientID\'";
+				throw "Missing Fleet API Client ID! Set in config as 'clientID'";
 			}
 			request = [FLEET_AUTH_ORIGIN, {
 				grant_type: "refresh_token",
@@ -1218,8 +1232,12 @@ module.exports = NodeHelper.create({
 						return;
 					}
 				}
-				catch { }
-				reject("Token refresh failed: " + status + " " + body);
+				catch {
+					// Not JSON; rejected below
+				}
+				// This message gets logged, and a success body may hold tokens
+				reject("Token refresh failed: " + status + " " +
+					(status == 200 ? "(unusable response)" : body));
 			});
 			request.end(JSON.stringify(payload));
 		});
@@ -1232,7 +1250,7 @@ module.exports = NodeHelper.create({
 			cache_key = [username, deviceID];
 		}
 
-		let result = {};
+		let result;
 		let now = Date.now();
 
 		if (!this.teslaApiAccounts[username]) {
@@ -1352,7 +1370,7 @@ module.exports = NodeHelper.create({
 	doTeslaApiGetEnergy: async function (username, siteID, date) {
 		let boundaries = this.getLocalDayBoundaries(date);
 		let dateKey = this.localDateKey(date);
-		url = this.apiBase(username) + "/api/1/energy_sites/" + siteID +
+		let url = this.apiBase(username) + "/api/1/energy_sites/" + siteID +
 			"/calendar_history?period=day&kind=energy&start_date=" +
 			boundaries.startISO + "&end_date=" + boundaries.endISO;
 		await this.doTeslaApi(url, username, "siteID", siteID, this.energy, "EnergyData", "time_series", "energy", [username, siteID, dateKey]);
@@ -1360,14 +1378,14 @@ module.exports = NodeHelper.create({
 
 	doTeslaApiGetPowerHistory: async function (username, siteID) {
 		let boundaries = this.getLocalDayBoundaries(new Date().toISOString());
-		url = this.apiBase(username) + "/api/1/energy_sites/" + siteID +
+		let url = this.apiBase(username) + "/api/1/energy_sites/" + siteID +
 			"/calendar_history?period=day&kind=power&start_date=" +
 			boundaries.startISO + "&end_date=" + boundaries.endISO;
 		await this.doTeslaApi(url, username, "siteID", siteID, this.powerHistory, "PowerHistory", "time_series", "powerHistory");
 	},
 
 	doTeslaApiGetBackupHistory: async function (username, siteID) {
-		url = this.apiBase(username) + "/api/1/energy_sites/" + siteID + "/calendar_history?kind=backup&period=year";
+		let url = this.apiBase(username) + "/api/1/energy_sites/" + siteID + "/calendar_history?kind=backup&period=year";
 		await this.doTeslaApi(url, username, "siteID", siteID, this.backup, "Backup", "events", "backup");
 	},
 
@@ -1410,14 +1428,14 @@ module.exports = NodeHelper.create({
 		let boundaries = this.getLocalDayBoundaries(date);
 		let dateKey = this.localDateKey(date);
 
-		url = this.apiBase(username) + "/api/1/energy_sites/" + siteID +
+		let url = this.apiBase(username) + "/api/1/energy_sites/" + siteID +
 			"/calendar_history?kind=self_consumption&period=day&start_date=" +
 			boundaries.startISO + "&end_date=" + boundaries.endISO;
 		await this.doTeslaApi(url, username, "siteID", siteID, this.selfConsumption, "SelfConsumption", "time_series", "selfConsumption", [username, siteID, dateKey]);
 	},
 
 	doTeslaApiGetVehicleList: async function (username) {
-		url = this.apiBase(username) + "/api/1/products";
+		let url = this.apiBase(username) + "/api/1/products";
 		let response = await this.doTeslaApi(url, username);
 
 		// response is an array of vehicle objects.  Don't need all the
@@ -1443,6 +1461,7 @@ module.exports = NodeHelper.create({
 			return {};
 		}
 
+		let result;
 		try {
 			result = await fetch(url, {
 				method: "POST",
@@ -1482,7 +1501,7 @@ module.exports = NodeHelper.create({
 	doTeslaApiWakeVehicle: async function (username, vehicleID) {
 		let timeout = 5000;
 		let url = this.apiBase(username) + "/api/1/vehicles/" + vehicleID + "/wake_up";
-		let state = "initial";
+		let state;
 
 		do {
 			let response = await this.doTeslaApiCommand(url, username);
@@ -1530,7 +1549,7 @@ module.exports = NodeHelper.create({
 		var data = null;
 		if (state === "online") {
 			// Get vehicle state
-			url = this.apiBase(username) + "/api/1/vehicles/" + vehicleID + "/vehicle_data";
+			let url = this.apiBase(username) + "/api/1/vehicles/" + vehicleID + "/vehicle_data";
 			url += "?endpoints=" + [...REQ_FIELDS, "location_data"].join("%3B");
 			data = await this.doTeslaApi(url, username, "ID", vehicleID, this.vehicleData);
 		}

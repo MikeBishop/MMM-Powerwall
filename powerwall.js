@@ -1,6 +1,5 @@
-/* eslint-disable camelcase */
 var axios = require('axios');
-const Https = require("https");
+const Https = require("node:https");
 const unauthenticated_agent = new Https.Agent({
     rejectUnauthorized: false,
     keepAlive: true,
@@ -138,25 +137,25 @@ module.exports = {
 
             if (now - this.lastUpdate < interval) {
                 this.emit("debug", "Using cached data");
-                for (const [name, url, mapping] of requestTypes) {
+                for (const [name] of requestTypes) {
                     this.emit(name, this.history[name]);
                 }
                 return;
             }
 
             let requests = {};
-            for (const [name, url, mapping] of requestTypes) {
+            for (const [name, url] of requestTypes) {
                 try {
                     this.emit("debug", "Requesting " + name);
                     requests[name] = this.http.get(url);
                 }
-                catch (e) {
+                catch {
                     return this.emit("error", "requests failed to initialize");
                 }
             }
 
             let needAuth = false;
-            for (const [name, url, mapping] of requestTypes) {
+            for (const [name, , mapping] of requestTypes) {
                 try {
                     let result = await requests[name];
                     let data = mapping(result);
