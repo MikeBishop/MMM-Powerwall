@@ -17,6 +17,8 @@ Notable changes to this module are listed here. The format is based on
 
 - Avoid an unhandled promise rejection when one Powerwall request fails while an
   earlier one is still pending.
+- Share local Powerwall data between module instances instead of requesting it
+  again for each one.
 
 ## 2026-11
 

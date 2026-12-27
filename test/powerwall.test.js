@@ -167,6 +167,42 @@ test("a later request failing first is still reported normally", async t => {
 	assert.equal(named("aggregates").length, 1);
 });
 
+const dataRequests = () => requests.length - logins().length;
+
+test("an update within the interval sends the cached values without new requests", async t => {
+	mockTimers(t);
+	await powerwall.login(PASSWORD);
+	await powerwall.update(60000);
+	assert.equal(dataRequests(), 4);
+	const first = events.splice(0).filter(([name]) => name !== "login");
+
+	await powerwall.update(60000);
+	assert.equal(dataRequests(), 4);
+	assert.deepEqual(events, first);
+
+	await powerwall.update(0);
+	assert.equal(dataRequests(), 8);
+});
+
+test("a partly failed update is not cached", async t => {
+	mockTimers(t);
+	await powerwall.login(PASSWORD);
+	override = (req, res) => {
+		if (req.url === "/api/system_status/soe") {
+			reply(res, 500, {});
+			return true;
+		}
+	};
+	await powerwall.update(60000);
+	assert.equal(named("aggregates").length, 1);
+	assert.deepEqual(named("soe"), []);
+
+	override = null;
+	await powerwall.update(60000);
+	assert.equal(dataRequests(), 8);
+	assert.deepEqual(named("soe"), [50]);
+});
+
 test("a 429 on login waits 30 seconds before retrying", async t => {
 	mockTimers(t);
 	override = (req, res) => {
