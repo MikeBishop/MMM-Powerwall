@@ -63,6 +63,7 @@ module.exports = NodeHelper.create({
 		this.debug = false;
 		this.clientID = null;
 		this.thisConfigs = [];
+		this.tokensUnsaved = false;
 		this.tokenFile = path.resolve(__dirname + "/tokens.json");
 		this.localPwFile = path.resolve(__dirname + "/localpw.json");
 		this.template = null;
@@ -191,7 +192,7 @@ module.exports = NodeHelper.create({
 			}
 			if (Object.keys(errors).length == 0) {
 				// Successfully got token(s)
-				await fs.writeFile(this.tokenFile, JSON.stringify(this.teslaApiAccounts));
+				await this.saveTokens();
 				return res.redirect("../..");
 			}
 			else {
@@ -307,10 +308,16 @@ module.exports = NodeHelper.create({
 
 	configureAccounts: async function () {
 		let fileContents = {};
+		if (this.tokensUnsaved) {
+			await this.saveTokens();
+		}
 		try {
-			fileContents = JSON.parse(
-				await fs.readFile(this.tokenFile)
-			);
+			// If the save failed, the file holds superseded tokens
+			if (!this.tokensUnsaved) {
+				fileContents = JSON.parse(
+					await fs.readFile(this.tokenFile)
+				);
+			}
 		}
 		catch {
 			// No saved tokens yet; reported below. Parse errors can quote
@@ -325,7 +332,7 @@ module.exports = NodeHelper.create({
 				...fileContents
 			};
 		}
-		else {
+		else if (!this.tokensUnsaved) {
 			this.log("Token file is empty");
 		}
 
@@ -1122,6 +1129,20 @@ module.exports = NodeHelper.create({
 		}
 	},
 
+	// Never throws.  A refresh invalidates the previous token, so tokens that
+	// can't be saved stay in use and the save is retried later.
+	saveTokens: async function () {
+		this.tokensUnsaved = true;
+		try {
+			await fs.writeFile(this.tokenFile, JSON.stringify(this.teslaApiAccounts));
+			this.tokensUnsaved = false;
+		}
+		catch (e) {
+			console.error("MMM-Powerwall: Failed to save Tesla API tokens; " +
+				"you may need to log in again after a restart. " + e);
+		}
+	},
+
 	doTeslaApiTokenUpdate: async function (username = null) {
 		let accountsToCheck = [username];
 		if (!username) {
@@ -1135,16 +1156,20 @@ module.exports = NodeHelper.create({
 			accountsToCheck = Object.keys(this.teslaApiAccounts);
 		}
 
+		if (this.tokensUnsaved) {
+			await this.saveTokens();
+		}
+
 		for (const username of accountsToCheck) {
 			let tokens = this.teslaApiAccounts[username];
 			if (tokens && (Date.now() / 1000) > tokens.created_at + (tokens.expires_in / 3)) {
 				try {
 					this.teslaApiAccounts[username] = await this.doTeslaApiTokenRefresh(tokens.refresh_token);
-					await fs.writeFile(this.tokenFile, JSON.stringify(this.teslaApiAccounts));
+					await this.saveTokens();
 					continue;
 				}
 				catch (e) {
-					this.log("Failed to refresh or save tokens for " + username + ": " + e);
+					this.log("Failed to refresh tokens for " + username + ": " + e);
 				}
 
 				// Refresh failed here
@@ -1152,13 +1177,12 @@ module.exports = NodeHelper.create({
 					// Token is expired; abandon it and try password authentication
 					delete this.teslaApiAccounts[username]
 					this.checkTeslaCredentials(username);
-					await fs.writeFile(this.tokenFile, JSON.stringify(this.teslaApiAccounts));
 				}
 				else {
 					this.teslaApiAccounts[username].refresh_failures =
 						1 + (this.teslaApiAccounts[username].refresh_failures || 0);
-					await fs.writeFile(this.tokenFile, JSON.stringify(this.teslaApiAccounts));
 				}
+				await this.saveTokens();
 			}
 		}
 	},
