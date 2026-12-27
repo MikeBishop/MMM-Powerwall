@@ -12,6 +12,7 @@ Notable changes to this module are listed here. The format is based on
 - Size named places by what is nearby, using Census township bounds where
   available.
 - Talk to the Powerwall using Node's built-in `https` module instead of `axios`.
+- Draw graphs with Chart.js 4. Run `npm install` after updating.
 
 ### Fixed
 
