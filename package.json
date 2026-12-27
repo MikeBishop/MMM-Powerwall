@@ -30,7 +30,7 @@
     "express-validator": "^6.12.0",
     "glob-parent": ">=6.0.1",
     "luxon": "^3.7.1",
-    "tough-cookie": "^4.0.0",
+    "tough-cookie": "^6.1.1",
     "validator": ">=13.15.35"
   },
   "devDependencies": {
