@@ -449,8 +449,9 @@ Module.register("MMM-Powerwall", {
 						await this.updateData();
 					}
 
-					let charging = this.flows.sinks.car.total;
-					if (this.flows && payload.status.carsCharging > 0 && this.vehicles && charging > 0) {
+					// flows is null until the first Powerwall aggregates arrive
+					let charging = this.flows ? this.flows.sinks.car.total : 0;
+					if (payload.status.carsCharging > 0 && this.vehicles && charging > 0) {
 						// Charging at least one car
 						this.updateNode(this.identifier + "-CarConsumption", charging, "W");
 
